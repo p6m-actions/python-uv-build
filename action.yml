@@ -62,101 +62,37 @@ inputs:
     required: false
     default: "htmlcov"
 
-# Define the runs configuration
+# Define the runs configuration. Every bash step runs scripts/uv-build.sh, which reads the inputs
+# from INPUT_* environment variables; see docs/design/build.md.
 runs:
   using: "composite"
   steps:
     - name: Set Python Options
       if: inputs.python-options != ''
       shell: bash
-      run: export PYTHONPATH="${{ inputs.python-options }}"
+      env:
+        INPUT_PYTHON_OPTIONS: ${{ inputs.python-options }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/uv-build.sh" python-options
 
     - name: Sync dependencies
       shell: bash
-      run: |
-        echo "::group::Syncing Dependencies"
-        uv sync
-        echo "::endgroup::"
+      run: bash "${GITHUB_ACTION_PATH}/scripts/uv-build.sh" sync
 
     - name: Lint
       if: inputs.run-lint == 'true'
       shell: bash
-      run: |
-        echo "::group::Running Lint"
-        echo "Running command: ${{ inputs.lint-command }} ${{ inputs.lint-args }}"
-        
-        # Check if pyproject.toml exists and has tool.ruff section for ruff commands
-        if [[ "${{ inputs.lint-command }}" == *"ruff"* ]] && [ -f "pyproject.toml" ]; then
-          if grep -q "\[tool\.ruff\]" pyproject.toml; then
-            ${{ inputs.lint-command }} ${{ inputs.lint-args }} || {
-              echo "::error::Linting failed. Please check the logs above for errors."
-              exit 1
-            }
-          else
-            echo "No ruff configuration found in pyproject.toml. Skipping linting."
-          fi
-        else
-          ${{ inputs.lint-command }} ${{ inputs.lint-args }} || {
-            echo "::error::Linting failed. Please check the logs above for errors."
-            exit 1
-          }
-        fi
-        echo "::endgroup::"
+      env:
+        INPUT_LINT_COMMAND: ${{ inputs.lint-command }}
+        INPUT_LINT_ARGS: ${{ inputs.lint-args }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/uv-build.sh" lint
 
     - name: Test
       if: inputs.run-test == 'true'
       shell: bash
-      run: |
-        echo "::group::Running Tests"
-        echo "Running command: ${{ inputs.test-command }} ${{ inputs.test-args }}"
-        
-        # Only the PROJECT's own tests count. The search prunes .venv and friends
-        # because dependencies ship their own test_*.py files: an unscoped
-        # `find .` runs after `uv sync` has populated site-packages, so it
-        # reports "this app has tests" for an app with none, and the run then
-        # fails on `Failed to spawn: pytest` -- a tool nothing declared.
-        #
-        # The pyproject check matches `[tool.pytest` unanchored-right because
-        # the conventional section is `[tool.pytest.ini_options]`; the previous
-        # `\[tool\.pytest\]` matched only the bare form almost nobody writes.
-        if [[ "${{ inputs.test-command }}" == *"pytest"* ]] && [ -f "pyproject.toml" ]; then
-          HAS_PYTEST_CFG=false
-          grep -q "^\[tool\.pytest" pyproject.toml && HAS_PYTEST_CFG=true
-
-          FOUND_TEST="$(find . \
-            \( -name .venv -o -name venv -o -name .git -o -name node_modules \
-               -o -name '*.egg-info' -o -name .tox -o -name .mypy_cache \
-               -o -name __pycache__ -o -name build -o -name dist \) -prune -o \
-            \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit)"
-
-          if [ "$HAS_PYTEST_CFG" = true ] || [ -n "$FOUND_TEST" ]; then
-            if [ -n "$FOUND_TEST" ]; then
-              echo "Test discovery: found $FOUND_TEST"
-            else
-              echo "Test discovery: [tool.pytest*] section in pyproject.toml"
-            fi
-
-            # Verified before spawning so a missing test dependency reports
-            # itself rather than surfacing as "Tests failed" with no test run.
-            if ! ${{ inputs.test-command }} --version >/dev/null 2>&1; then
-              echo "::error::Tests were requested but pytest is not installed in this project. Add it as a dev dependency (uv add --dev pytest), or set run-test: \"false\" on this action."
-              exit 1
-            fi
-
-            ${{ inputs.test-command }} ${{ inputs.test-args }} || {
-              echo "::error::Tests failed. Please check the logs above for errors."
-              exit 1
-            }
-          else
-            echo "No pytest configuration or project test files found. Skipping tests."
-          fi
-        else
-          ${{ inputs.test-command }} ${{ inputs.test-args }} || {
-            echo "::error::Tests failed. Please check the logs above for errors."
-            exit 1
-          }
-        fi
-        echo "::endgroup::"
+      env:
+        INPUT_TEST_COMMAND: ${{ inputs.test-command }}
+        INPUT_TEST_ARGS: ${{ inputs.test-args }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/uv-build.sh" test
 
     - name: Archive code coverage results
       if: inputs.archive-coverage == 'true' && inputs.run-test == 'true'
@@ -168,34 +104,16 @@ runs:
     - name: Build
       if: inputs.run-build == 'true'
       shell: bash
-      run: |
-        echo "::group::Running Build"
-        echo "Running command: ${{ inputs.build-command }} ${{ inputs.build-args }}"
-        
-        # Check if pyproject.toml exists for build commands
-        if [ -f "pyproject.toml" ]; then
-          ${{ inputs.build-command }} ${{ inputs.build-args }} || {
-            echo "::error::Build failed. Please check the logs above for errors."
-            exit 1
-          }
-        else
-          echo "No pyproject.toml found. Skipping build."
-        fi
-        echo "::endgroup::"
+      env:
+        INPUT_BUILD_COMMAND: ${{ inputs.build-command }}
+        INPUT_BUILD_ARGS: ${{ inputs.build-args }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/uv-build.sh" build
 
     - name: List Built Packages
       if: inputs.run-build == 'true' && success()
       id: built-packages
       shell: bash
-      run: |
-        echo "::group::Built Packages"
-        if [ -d "dist" ]; then
-          echo "Built packages in dist/:"
-          ls -la dist/
-        else
-          echo "No dist directory found"
-        fi
-        echo "::endgroup::"
+      run: bash "${GITHUB_ACTION_PATH}/scripts/uv-build.sh" list
 
 # Define the branding for the action in the GitHub Marketplace
 branding:
